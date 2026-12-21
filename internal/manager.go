@@ -19,27 +19,34 @@ type Manager struct {
 	treeRoot *Node
 	lst      map[Name]*Node
 	log      *slog.Logger
+	mtx      *sync.Mutex
 
 	onceStop *sync.Once
 	stopCh   chan struct{}
 }
 
 func Manage() Manager {
-	root := NewNode(ROOT, nil, nil)
 	return Manager{
-		treeRoot: root,
-		lst:      map[Name]*Node{ROOT: root},
 		stopCh:   make(chan struct{}),
 		onceStop: &sync.Once{},
 		log:      slog.New(slog.DiscardHandler),
+		mtx:      &sync.Mutex{},
 	}
 }
 
-func (m Manager) WithLogger(l *slog.Logger) {
+func (m *Manager) WithLogger(l *slog.Logger) {
 	m.log = l
 }
 
-func (m Manager) Add(n Name, dependsOn []Name, ck CloseKill, opts ...Opt) error {
+func (m *Manager) Add(n Name, dependsOn []Name, ck CloseKill, opts ...Opt) error {
+	m.mtx.Lock()
+	defer m.mtx.Unlock()
+
+	if m.treeRoot == nil {
+		m.treeRoot = NewNode(ROOT, nil, WithLogger(m.log))
+		m.lst = map[Name]*Node{ROOT: m.treeRoot}
+	}
+
 	if len(dependsOn) == 0 {
 		return fmt.Errorf("%w: dependencies list is empty", ErrInvalidArgument)
 	}
@@ -67,7 +74,10 @@ func (m Manager) Add(n Name, dependsOn []Name, ck CloseKill, opts ...Opt) error 
 }
 
 func (m Manager) Stop() {
-	m.onceStop.Do(func() { close(m.stopCh) })
+	m.onceStop.Do(func() {
+		m.log.Info("Stop started")
+		close(m.stopCh)
+	})
 }
 
 func (m Manager) WaitForGracefulShutdown() {

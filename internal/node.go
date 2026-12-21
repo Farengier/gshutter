@@ -32,7 +32,7 @@ func WithKillTimeout(t time.Duration) Opt {
 
 // WithLogger Sets logger
 func WithLogger(l *slog.Logger) Opt {
-	return func(n *Node) { n.log = l }
+	return func(n *Node) { n.log = l.With(slog.String("node", string(n.name))) }
 }
 
 type Node struct {
@@ -87,23 +87,31 @@ func (n *Node) AppendDependency(dn *Node) {
 func (n *Node) Shutdown() {
 	n.onceShutdown.Do(func() {
 		defer close(n.shutdownCh)
+
+		n.log.Debug("Shutdown node")
+		defer n.log.Debug("Shutdown completed")
+
 		fnWithTimeout(
 			n,
-			func() struct{} {
-				wg := sync.WaitGroup{}
-				wg.Add(len(n.dependencies))
+			func() {
+				if len(n.dependencies) > 0 {
+					n.log.Debug("Calling dependencies")
+					wg := sync.WaitGroup{}
+					wg.Add(len(n.dependencies))
 
-				for _, d := range n.dependencies {
-					go func() {
-						defer wg.Done()
-						d.Shutdown()
-					}()
+					for _, d := range n.dependencies {
+						go func() {
+							defer wg.Done()
+							d.Shutdown()
+						}()
+					}
+					wg.Wait()
+					n.log.Debug("All deps done, closing")
+				} else {
+					n.log.Debug("No deps, closing")
 				}
-				wg.Wait()
 
-				n.log.Debug("all deps done, closing", slog.String("node", string(n.name)))
 				n.closekill()
-				return struct{}{}
 			},
 			n.cfg.shutdownTimeout,
 		)
@@ -114,16 +122,19 @@ func (n *Node) Shutdown() {
 func (n *Node) closekill() {
 	n.onceClose.Do(func() {
 		defer close(n.closeCh)
-		n.log.Debug("close started", slog.String("node", string(n.name)))
+		n.log.Debug("Close started")
+		defer n.log.Debug("Close finished")
 
 		fnWithTimeout(
 			n,
-			func() bool {
+			func() {
 				if n.closeKiller == nil {
-					return true
+					n.closeSucceed.Store(true)
+					return
 				}
 				err := n.closeKiller.Close()
-				return err == nil
+				n.closeSucceed.Store(err == nil)
+				return
 			},
 			n.cfg.closeTimeout,
 		)
@@ -135,16 +146,16 @@ func (n *Node) closekill() {
 	}
 	n.onceKill.Do(func() {
 		defer close(n.killCh)
-		n.log.Debug("kill started", slog.String("node", string(n.name)))
+		n.log.Debug("Kill started")
+		defer n.log.Debug("Kill finished")
 
 		fnWithTimeout(
 			n,
-			func() struct{} {
+			func() {
 				if n.closeKiller == nil {
-					return struct{}{}
+					return
 				}
 				n.closeKiller.Kill()
-				return struct{}{}
 			},
 			n.cfg.killTimeout,
 		)
@@ -152,12 +163,12 @@ func (n *Node) closekill() {
 	<-n.killCh
 }
 
-func fnWithTimeout[T any](_ *Node, fn func() T, to time.Duration) {
+func fnWithTimeout(_ *Node, fn func(), to time.Duration) {
 	t := time.NewTimer(to)
-	doneCh := make(chan T)
+	doneCh := make(chan struct{})
 	go func() {
 		defer close(doneCh)
-		doneCh <- fn()
+		fn()
 	}()
 	select {
 	case <-t.C:

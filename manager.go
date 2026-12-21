@@ -2,6 +2,9 @@ package gshutter
 
 import (
 	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/Farengier/gshutter/internal"
 )
@@ -27,8 +30,10 @@ var (
 )
 
 type (
-	Name    = internal.Name
-	Manager = internal.Manager
+	Opt       = internal.Opt
+	Name      = internal.Name
+	Manager   = internal.Manager
+	CloseKill = internal.CloseKill
 )
 
 func Manage() Manager {
@@ -39,7 +44,7 @@ func WithLogger(l *slog.Logger) {
 	Shutter.WithLogger(l)
 }
 
-func Add(n Name, dependsOn []Name, ck internal.CloseKill, opts ...internal.Opt) error {
+func Add(n Name, dependsOn []Name, ck CloseKill, opts ...Opt) error {
 	return Shutter.Add(n, dependsOn, ck, opts...)
 }
 
@@ -49,4 +54,13 @@ func Stop() {
 
 func WaitForGracefulShutdown() {
 	Shutter.WaitForGracefulShutdown()
+}
+
+func Register() {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-ch
+		Stop()
+	}()
 }
