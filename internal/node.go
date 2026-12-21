@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,21 +13,26 @@ type cfg struct {
 	killTimeout     time.Duration
 }
 
-type Opt func(c *cfg)
+type Opt func(n *Node)
 
-// Full node shutdown timeout including calls to dependencies
+// WithShutdownTimeout Sets full node shutdown timeout including calls to dependencies
 func WithShutdownTimeout(t time.Duration) Opt {
-	return func(c *cfg) { c.shutdownTimeout = t }
+	return func(n *Node) { n.cfg.shutdownTimeout = t }
 }
 
-// Single node close timeout: only this Close() error call
+// WithCloseTimeout Sets single node close timeout: only this Close() error call
 func WithCloseTimeout(t time.Duration) Opt {
-	return func(c *cfg) { c.closeTimeout = t }
+	return func(n *Node) { n.cfg.closeTimeout = t }
 }
 
-// Single node kill timeout: only this Kill() call
+// WithKillTimeout Sets single node kill timeout: only this Kill() call
 func WithKillTimeout(t time.Duration) Opt {
-	return func(c *cfg) { c.killTimeout = t }
+	return func(n *Node) { n.cfg.killTimeout = t }
+}
+
+// WithLogger Sets logger
+func WithLogger(l *slog.Logger) Opt {
+	return func(n *Node) { n.log = l }
 }
 
 type Node struct {
@@ -34,7 +40,7 @@ type Node struct {
 	dependencies []*Node
 	closeKiller  CloseKill
 	cfg          cfg
-	l            Logger
+	log          *slog.Logger
 
 	onceShutdown *sync.Once
 	shutdownCh   chan struct{}
@@ -47,20 +53,16 @@ type Node struct {
 	killCh   chan struct{}
 }
 
-func NewNode(n Name, ck CloseKill, l Logger, opts ...Opt) *Node {
-	c := cfg{
-		shutdownTimeout: time.Second * 30,
-		closeTimeout:    time.Second * 10,
-		killTimeout:     time.Second * 5,
-	}
-	for _, opt := range opts {
-		opt(&c)
-	}
-	return &Node{
-		name:         n,
-		closeKiller:  ck,
-		cfg:          c,
-		l:            l,
+func NewNode(n Name, ck CloseKill, opts ...Opt) *Node {
+	node := &Node{
+		name:        n,
+		closeKiller: ck,
+		cfg: cfg{
+			shutdownTimeout: time.Second * 30,
+			closeTimeout:    time.Second * 10,
+			killTimeout:     time.Second * 5,
+		},
+		log:          slog.New(slog.DiscardHandler),
 		onceShutdown: &sync.Once{},
 		shutdownCh:   make(chan struct{}),
 		onceClose:    &sync.Once{},
@@ -68,6 +70,14 @@ func NewNode(n Name, ck CloseKill, l Logger, opts ...Opt) *Node {
 		onceKill:     &sync.Once{},
 		killCh:       make(chan struct{}),
 	}
+
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(node)
+	}
+	return node
 }
 
 func (n *Node) AppendDependency(dn *Node) {
@@ -91,7 +101,7 @@ func (n *Node) Shutdown() {
 				}
 				wg.Wait()
 
-				n.l.Debugf("%s all deps done, closing\n", n.name)
+				n.log.Debug("all deps done, closing", slog.String("node", string(n.name)))
 				n.closekill()
 				return struct{}{}
 			},
@@ -104,6 +114,8 @@ func (n *Node) Shutdown() {
 func (n *Node) closekill() {
 	n.onceClose.Do(func() {
 		defer close(n.closeCh)
+		n.log.Debug("close started", slog.String("node", string(n.name)))
+
 		fnWithTimeout(
 			n,
 			func() bool {
@@ -122,8 +134,9 @@ func (n *Node) closekill() {
 		return
 	}
 	n.onceKill.Do(func() {
-		n.l.Debugf("%s kill once start\n", n.name)
 		defer close(n.killCh)
+		n.log.Debug("kill started", slog.String("node", string(n.name)))
+
 		fnWithTimeout(
 			n,
 			func() struct{} {
@@ -139,7 +152,7 @@ func (n *Node) closekill() {
 	<-n.killCh
 }
 
-func fnWithTimeout[T any](n *Node, fn func() T, to time.Duration) {
+func fnWithTimeout[T any](_ *Node, fn func() T, to time.Duration) {
 	t := time.NewTimer(to)
 	doneCh := make(chan T)
 	go func() {

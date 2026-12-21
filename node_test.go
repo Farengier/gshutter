@@ -1,23 +1,23 @@
-package gsutter_test
+package gshutter_test
 
 import (
 	"fmt"
 	"time"
 
-	"github.com/Farengier/gsutter"
+	"github.com/Farengier/gshutter"
 )
 
 func ExampleManage_tree() {
 	const (
-		dl1_1 = gsutter.Name("L1-1")
-		dl1_2 = gsutter.Name("L1-2")
-		dl2_1 = gsutter.Name("L2-1")
+		dl1_1 = gshutter.Name("L1-1")
+		dl1_2 = gshutter.Name("L1-2")
+		dl2_1 = gshutter.Name("L2-1")
 	)
-	m := gsutter.Manage()
+	m := gshutter.Manage()
 	m.Add(
 		dl1_1,
-		[]gsutter.Name{gsutter.ROOT},
-		gsutter.CloseKiller(func() error {
+		[]gshutter.Name{gshutter.ROOT},
+		gshutter.CloseKiller(func() error {
 			time.Sleep(time.Millisecond * 10)
 			fmt.Println("L1-1")
 			return nil
@@ -25,8 +25,8 @@ func ExampleManage_tree() {
 	)
 	m.Add(
 		dl1_2,
-		[]gsutter.Name{gsutter.ROOT},
-		gsutter.CloseKiller(func() error {
+		[]gshutter.Name{gshutter.ROOT},
+		gshutter.CloseKiller(func() error {
 			time.Sleep(time.Millisecond * 20)
 			fmt.Println("L1-2")
 			return nil
@@ -34,8 +34,8 @@ func ExampleManage_tree() {
 	)
 	m.Add(
 		dl2_1,
-		[]gsutter.Name{dl1_1, dl1_2},
-		gsutter.CloseKiller(func() error {
+		[]gshutter.Name{dl1_1, dl1_2},
+		gshutter.CloseKiller(func() error {
 			time.Sleep(time.Millisecond * 10)
 			fmt.Println("L2-1")
 			return nil

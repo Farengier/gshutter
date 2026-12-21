@@ -1,76 +1,52 @@
-package gsutter
+package gshutter
 
 import (
-	"fmt"
-	"sync"
+	"log/slog"
 
-	"github.com/Farengier/gsutter/internal"
+	"github.com/Farengier/gshutter/internal"
+)
+
+const (
+	ROOT = internal.ROOT
 )
 
 var (
-	ErrInvalidArgument = fmt.Errorf("invalid argument")
-	ErrNotFound        = fmt.Errorf("node not found")
+	ErrInvalidArgument = internal.ErrInvalidArgument
+	ErrNotFound        = internal.ErrNotFound
 )
 
-type Name = internal.Name
-
-const (
-	ROOT = Name("root")
-)
+var Shutter = internal.Manage()
 
 var CloseKiller = internal.NewCloseKiller
 
-type Manager struct {
-	treeRoot *internal.Node
-	lst      map[Name]*internal.Node
-	l        internal.Logger
+// Options for node
+var (
+	WithCloseTimeout    = internal.WithCloseTimeout
+	WithKillTimeout     = internal.WithKillTimeout
+	WithShutdownTimeout = internal.WithShutdownTimeout
+)
 
-	onceStop *sync.Once
-	stopCh   chan struct{}
-}
+type (
+	Name    = internal.Name
+	Manager = internal.Manager
+)
 
 func Manage() Manager {
-	root := internal.NewNode(ROOT, nil, internal.DefaultLogger)
-	return Manager{
-		treeRoot: root,
-		lst:      map[Name]*internal.Node{ROOT: root},
-		stopCh:   make(chan struct{}),
-		onceStop: &sync.Once{},
-		l:        internal.DefaultLogger,
-	}
+	return internal.Manage()
 }
 
-func (m Manager) Add(n Name, dependsOn []Name, ck internal.CloseKill, opts ...internal.Opt) error {
-	if len(dependsOn) == 0 {
-		return fmt.Errorf("%w: dependencies list is empty", ErrInvalidArgument)
-	}
-	_, ok := m.lst[n]
-	if ok {
-		return fmt.Errorf("%w: name %s already registered", ErrInvalidArgument, n)
-	}
-
-	nNode := internal.NewNode(n, ck, m.l, opts...)
-	parents := make([]*internal.Node, 0, len(dependsOn))
-	for _, pnn := range dependsOn {
-		pn, ok := m.lst[pnn]
-		if !ok {
-			return fmt.Errorf("parent %s: %w", pnn, ErrNotFound)
-		}
-		parents = append(parents, pn)
-	}
-
-	for _, pn := range parents {
-		pn.AppendDependency(nNode)
-	}
-	m.lst[n] = nNode
-	return nil
+func WithLogger(l *slog.Logger) {
+	Shutter.WithLogger(l)
 }
 
-func (m Manager) Stop() {
-	m.onceStop.Do(func() { close(m.stopCh) })
+func Add(n Name, dependsOn []Name, ck internal.CloseKill, opts ...internal.Opt) error {
+	return Shutter.Add(n, dependsOn, ck, opts...)
 }
 
-func (m Manager) WaitForGracefulShutdown() {
-	<-m.stopCh
-	m.treeRoot.Shutdown()
+func Stop() {
+	Shutter.Stop()
+}
+
+func WaitForGracefulShutdown() {
+	Shutter.WaitForGracefulShutdown()
 }
