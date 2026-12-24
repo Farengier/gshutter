@@ -85,6 +85,9 @@ func (n *Node) AppendDependency(dn *Node) {
 }
 
 func (n *Node) Shutdown() {
+	if n == nil {
+		return
+	}
 	n.onceShutdown.Do(func() {
 		defer close(n.shutdownCh)
 
